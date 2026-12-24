@@ -13,6 +13,7 @@ use windows::{
         System::{
             LibraryLoader::GetModuleHandleW,
             SystemInformation::GetLocalTime,
+            Threading::CreateMutexW,
         },
         UI::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
@@ -44,6 +45,8 @@ const TIMER_INTERVAL_MS: u32 = 50; // 20 FPS
 struct AppState {
     settings: ClockSettings,
     dim_hwnd: HWND,
+    nid: NOTIFYICONDATAW,
+    taskbar_created_msg: u32,
 
     is_clock_revealed: bool,
     should_fade_in_reveal: bool,
@@ -62,6 +65,58 @@ struct AppState {
     drag_start_mouse_y: i32,
     drag_start_win_x: i32,
     drag_start_win_y: i32,
+}
+
+/// Проверяет, запущено ли полноэкранное приложение (видео в VLC, браузер F11, игра, презентация)
+unsafe fn is_fullscreen_busy(clock_hwnd: HWND, dim_hwnd: HWND) -> bool {
+    // 1. Системная проверка (ловит эксклюзивный Direct3D и режим презентации)
+    if let Ok(state) = SHQueryUserNotificationState() {
+        if state == QUNS_BUSY
+            || state == QUNS_RUNNING_D3D_FULL_SCREEN
+            || state == QUNS_PRESENTATION_MODE
+        {
+            return true;
+        }
+    }
+
+    // 2. Проверка активного окна (ловит безрамочный fullscreen: VLC, YouTube, F11 в браузере)
+    let fg = GetForegroundWindow();
+    if fg.0.is_null() || fg == clock_hwnd || fg == dim_hwnd {
+        return false;
+    }
+
+    // Игнорируем рабочий стол и панель задач
+    let mut class_buf = [0u16; 64];
+    let len = GetClassNameW(fg, &mut class_buf);
+    if len > 0 {
+        let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
+        if matches!(
+            class_name.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
+    }
+
+    let mut fg_rect = RECT::default();
+    if GetWindowRect(fg, &mut fg_rect).is_err() {
+        return false;
+    }
+
+    let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(monitor, &mut mi).as_bool() {
+        let mon = mi.rcMonitor;
+        return fg_rect.left <= mon.left
+            && fg_rect.top <= mon.top
+            && fg_rect.right >= mon.right
+            && fg_rect.bottom >= mon.bottom;
+    }
+
+    false
 }
 
 unsafe fn redraw_clock(hwnd: HWND, state: &AppState) {
@@ -83,6 +138,13 @@ unsafe fn redraw_clock(hwnd: HWND, state: &AppState) {
 
 fn main() -> Result<()> {
     unsafe {
+        // Защита от запуска второго экземпляра (Single Instance)
+        let mutex = CreateMutexW(None, true, w!("Local\\DigitalClockWin32_Mutex"))?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(mutex);
+            return Ok(());
+        }
+
         let _ = SetProcessDPIAware();
         let instance = GetModuleHandleW(None)?;
         let settings = ClockSettings::load();
@@ -131,9 +193,13 @@ fn main() -> Result<()> {
         let win_h = settings.clock_height_dp.round() as i32;
         let win_w = calc_clock_width(win_h);
 
+        let taskbar_created_msg = RegisterWindowMessageW(w!("TaskbarCreated"));
+
         let state = Box::new(AppState {
             settings: settings.clone(),
             dim_hwnd,
+            nid: NOTIFYICONDATAW::default(),
+            taskbar_created_msg,
             is_clock_revealed: false,
             should_fade_in_reveal: true,
             clock_alpha: 1.0,
@@ -164,16 +230,6 @@ fn main() -> Result<()> {
             Some(Box::into_raw(state).cast()),
         )?;
 
-        // Первичная отрисовка
-        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AppState;
-        if !ptr.is_null() {
-            redraw_clock(hwnd, &*ptr);
-        }
-
-        set_window_on_top(hwnd, false);
-        let _ = register_exit_hotkey(hwnd);
-        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_INTERVAL_MS, None);
-
         // Иконка в трее
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -192,6 +248,18 @@ fn main() -> Result<()> {
         nid.szTip[..len].copy_from_slice(&tip[..len]);
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
+        // Сохраняем nid в AppState и делаем первичную отрисовку
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+        if !ptr.is_null() {
+            let state = &mut *ptr;
+            state.nid = nid;
+            redraw_clock(hwnd, state);
+        }
+
+        set_window_on_top(hwnd, false);
+        let _ = register_exit_hotkey(hwnd);
+        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_INTERVAL_MS, None);
+
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
             let _ = TranslateMessage(&msg);
@@ -202,6 +270,7 @@ fn main() -> Result<()> {
         unregister_exit_hotkey(hwnd);
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         let _ = DestroyWindow(dim_hwnd);
+        let _ = CloseHandle(mutex);
     }
     Ok(())
 }
@@ -228,6 +297,16 @@ unsafe fn apply_window_size_and_pos(hwnd: HWND, state: &AppState) {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
+        // Восстанавливаем иконку в трее, если explorer.exe был перезапущен
+        let ptr_check = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AppState;
+        if !ptr_check.is_null() {
+            let state = &*ptr_check;
+            if state.taskbar_created_msg != 0 && msg == state.taskbar_created_msg {
+                let _ = Shell_NotifyIconW(NIM_ADD, &state.nid);
+                return LRESULT(0);
+            }
+        }
+
         match msg {
             WM_NCCREATE => {
                 let cs = &*(lparam.0 as *const CREATESTRUCTW);
@@ -268,7 +347,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let prev_dimming = state.is_screen_dimming;
                 let prev_shift = (state.pixel_shift_x, state.pixel_shift_y);
 
-                if idle_ms >= reveal_threshold_ms {
+                let blocked_by_fullscreen = state.test_mode == 0 && is_fullscreen_busy(hwnd, state.dim_hwnd);
+                
+                if !blocked_by_fullscreen && idle_ms >= reveal_threshold_ms {
                     if !state.is_clock_revealed {
                         let mut rc = RECT::default();
                         let _ = GetWindowRect(hwnd, &mut rc);

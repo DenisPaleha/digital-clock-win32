@@ -320,11 +320,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
 
                 if state.is_screen_dimming {
-                    if !prev_dimming {
-                        let _ = ShowWindow(state.dim_hwnd, SW_SHOWNA);
-                    }
-                    set_window_opacity(state.dim_hwnd, state.dim_alpha, true);
+                    let screen_w = GetSystemMetrics(SM_CXSCREEN);
+                    let screen_h = GetSystemMetrics(SM_CYSCREEN);
+                    // 1. Сначала поднимаем часы на самый верх (над панелью задач)
                     set_window_on_top(hwnd, true);
+                    // 2. Ставим оверлей затемнения на весь экран СТРОГО ПОД часами (insert_after = hwnd)
+                    let _ = SetWindowPos(
+                        state.dim_hwnd,
+                        hwnd,
+                        0,
+                        0,
+                        screen_w,
+                        screen_h,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                    set_window_opacity(state.dim_hwnd, state.dim_alpha, true);
                 } else if prev_dimming {
                     let _ = ShowWindow(state.dim_hwnd, SW_HIDE);
                     if !state.is_clock_revealed {

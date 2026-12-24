@@ -85,16 +85,38 @@ pub fn open_settings_window(owner_hwnd: HWND, current_settings: ClockSettings) {
         };
         let class_name = w!("DigitalClockSettingsClass");
 
+        let big_icon = LoadImageW(
+            instance,
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXICON),
+            GetSystemMetrics(SM_CYICON),
+            LR_DEFAULTCOLOR,
+        )
+            .ok()
+            .map(|h| HICON(h.0))
+            .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap());
+
+        let small_icon = LoadImageW(
+            instance,
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_DEFAULTCOLOR,
+        )
+            .ok()
+            .map(|h| HICON(h.0))
+            .unwrap_or(big_icon);
+
         let wc = WNDCLASSW {
             lpfnWndProc: Some(settings_wndproc),
             hInstance: instance.into(),
             lpszClassName: class_name,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
-            hIcon: LoadIconW(instance, PCWSTR(1 as *const u16))
-                .unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap()),
+            hIcon: big_icon,
             ..Default::default()
-
         };
         let _ = RegisterClassW(&wc);
 
@@ -151,6 +173,18 @@ pub fn open_settings_window(owner_hwnd: HWND, current_settings: ClockSettings) {
 
         if let Ok(h) = hwnd {
             SETTINGS_HWND = h;
+            let _ = SendMessageW(
+                h,
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
+                LPARAM(big_icon.0 as isize),
+            );
+            let _ = SendMessageW(
+                h,
+                WM_SETICON,
+                WPARAM(ICON_SMALL as usize),
+                LPARAM(small_icon.0 as isize),
+            );
         }
     }
 }

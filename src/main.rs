@@ -347,7 +347,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let prev_dimming = state.is_screen_dimming;
                 let prev_shift = (state.pixel_shift_x, state.pixel_shift_y);
 
-                let blocked_by_fullscreen = state.test_mode == 0 && is_fullscreen_busy(hwnd, state.dim_hwnd);
+                let blocked_by_fullscreen = state.test_mode == 0
+                    && !state.is_screen_dimming
+                    && is_fullscreen_busy(hwnd, state.dim_hwnd);
                 
                 if !blocked_by_fullscreen && idle_ms >= reveal_threshold_ms {
                     if !state.is_clock_revealed {

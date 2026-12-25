@@ -1,13 +1,12 @@
 use std::process::Command;
 use windows::{
-    core::*,
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         System::SystemInformation::GetTickCount,
         UI::{
             Input::KeyboardAndMouse::{
-                GetAsyncKeyState, GetLastInputInfo, RegisterHotKey, ReleaseCapture,
+                GetAsyncKeyState, GetLastInputInfo, RegisterHotKey,
                 UnregisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, VK_ESCAPE, VK_LBUTTON,
                 VK_RBUTTON,
             },
@@ -25,7 +24,7 @@ const APP_REG_NAME: &str = "DigitalClockWidget";
 pub fn get_idle_time_ms() -> u64 {
     unsafe {
         let mut lii = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
             dwTime: 0,
         };
         if !GetLastInputInfo(&mut lii).as_bool() {
@@ -161,13 +160,6 @@ pub fn is_cancel_eyedropper_down() -> bool {
         let rmb = (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0;
         let esc = (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0;
         rmb || esc
-    }
-}
-
-pub fn start_native_window_drag(hwnd: HWND) {
-    unsafe {
-        let _ = ReleaseCapture();
-        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
     }
 }
 

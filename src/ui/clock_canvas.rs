@@ -60,7 +60,7 @@ pub fn render_clock_layered(
 
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: width,
                 biHeight: -height, // top-down DIB
                 biPlanes: 1,

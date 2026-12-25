@@ -34,14 +34,6 @@ impl Default for ClockSettings {
 }
 
 impl ClockSettings {
-    /// Возвращает цвет в формате COLORREF (0x00BBGGRR), который использует Win32 GDI
-    pub fn colorref(&self) -> u32 {
-        let r = (self.color_hex >> 16) & 0xFF;
-        let g = (self.color_hex >> 8) & 0xFF;
-        let b = self.color_hex & 0xFF;
-        (b << 16) | (g << 8) | r
-    }
-
     /// Возвращает RGB-компоненты цвета (r, g, b)
     pub fn rgb(&self) -> (u8, u8, u8) {
         let r = ((self.color_hex >> 16) & 0xFF) as u8;

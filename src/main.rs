@@ -40,7 +40,8 @@ const ID_TRAY_RESET_POS: usize = 1002;
 const ID_TRAY_EXIT: usize = 1003;
 
 const TIMER_MAIN: usize = 1;
-const TIMER_INTERVAL_MS: u32 = 50; // 20 FPS
+const TIMER_FAST_MS: u32 = 50;  // 20 FPS для плавной анимации (fade-in / fade-out / test)
+const TIMER_IDLE_MS: u32 = 500; // 2 FPS для мигания двоеточия в простое
 
 struct AppState {
     settings: ClockSettings,
@@ -65,6 +66,7 @@ struct AppState {
     drag_start_mouse_y: i32,
     drag_start_win_x: i32,
     drag_start_win_y: i32,
+    timer_interval_ms: u32,
 }
 
 /// Проверяет, запущено ли полноэкранное приложение (видео в VLC, браузер F11, игра, презентация)
@@ -105,7 +107,7 @@ unsafe fn is_fullscreen_busy(clock_hwnd: HWND, dim_hwnd: HWND) -> bool {
 
     let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
     let mut mi = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     if GetMonitorInfoW(monitor, &mut mi).as_bool() {
@@ -199,6 +201,7 @@ fn main() -> Result<()> {
             settings: settings.clone(),
             dim_hwnd,
             nid: NOTIFYICONDATAW::default(),
+            timer_interval_ms: TIMER_IDLE_MS,
             taskbar_created_msg,
             is_clock_revealed: false,
             should_fade_in_reveal: true,
@@ -232,7 +235,7 @@ fn main() -> Result<()> {
 
         // Иконка в трее
         let mut nid = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: 1,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
@@ -258,8 +261,7 @@ fn main() -> Result<()> {
 
         set_window_on_top(hwnd, false);
         let _ = register_exit_hotkey(hwnd);
-        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_INTERVAL_MS, None);
-
+        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_IDLE_MS, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
             let _ = TranslateMessage(&msg);
@@ -434,6 +436,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
 
                 redraw_clock(hwnd, state);
+                let needs_fast_timer = state.test_mode != 0
+                    || (state.is_clock_revealed && state.clock_alpha < 1.0)
+                    || (state.is_screen_dimming && state.dim_alpha < 1.0);
+
+                let desired_interval = if needs_fast_timer {
+                    TIMER_FAST_MS
+                } else {
+                    TIMER_IDLE_MS
+                };
+
+                if state.timer_interval_ms != desired_interval {
+                    state.timer_interval_ms = desired_interval;
+                    let _ = SetTimer(hwnd, TIMER_MAIN, desired_interval, None);
+                }
                 LRESULT(0)
             }
             WM_PAINT => {
@@ -582,6 +598,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if !ptr.is_null() {
                     let state = &mut *ptr;
                     state.test_mode = 1;
+                    if state.timer_interval_ms != TIMER_FAST_MS {
+                        state.timer_interval_ms = TIMER_FAST_MS;
+                        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_FAST_MS, None);
+                    }
                 }
                 LRESULT(0)
             }
@@ -590,6 +610,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if !ptr.is_null() {
                     let state = &mut *ptr;
                     state.test_mode = 2;
+                    if state.timer_interval_ms != TIMER_FAST_MS {
+                        state.timer_interval_ms = TIMER_FAST_MS;
+                        let _ = SetTimer(hwnd, TIMER_MAIN, TIMER_FAST_MS, None);
+                    }
                 }
                 LRESULT(0)
             }

@@ -71,16 +71,6 @@ pub fn hsv_to_color(h: f32, s: f32, v: f32) -> u32 {
     0xFF000000 | (r << 16) | (g << 8) | b
 }
 
-/// Парсит строку "#RRGGBB" или "RRGGBB" в 0xFFRRGGBB
-pub fn parse_hex_color(text: &str) -> Option<u32> {
-    let clean = text.trim().trim_start_matches('#');
-    if clean.len() != 6 {
-        return None;
-    }
-    let rgb = u32::from_str_radix(clean, 16).ok()?;
-    Some(0xFF000000 | rgb)
-}
-
 /// Форматирует 0xFFRRGGBB в строку "#RRGGBB"
 pub fn format_hex_color(color_hex: u32) -> String {
     format!("#{:06X}", color_hex & 0xFFFFFF)
@@ -173,7 +163,6 @@ pub fn draw_hue_bar(hdc: HDC, rect: RECT, hue: f32) {
 // ---------- Баннер экранной пипетки (Screen Eyedropper) ----------
 
 struct EyedropperState {
-    initial_color: u32,
     sampled_color: u32,
     waiting_lmb_release: bool,
     result_color: Option<u32>,
@@ -206,7 +195,6 @@ pub fn run_screen_eyedropper(initial_color: u32) -> Option<u32> {
         let y = 16;
 
         let mut state = Box::new(EyedropperState {
-            initial_color,
             sampled_color: initial_color,
             waiting_lmb_release: true,
             result_color: None,

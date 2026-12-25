@@ -157,7 +157,7 @@ fn main() -> Result<()> {
             lpfnWndProc: Some(dim_wndproc),
             hInstance: instance.into(),
             lpszClassName: dim_class,
-            hbrBackground: CreateSolidBrush(COLORREF(0x00000000)),
+            hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
             ..Default::default()
         };
         RegisterClassW(&wc_dim);

@@ -183,7 +183,7 @@ pub fn run_screen_eyedropper(initial_color: u32) -> Option<u32> {
             hInstance: instance.into(),
             lpszClassName: class_name,
             hCursor: LoadCursorW(None, IDC_CROSS).ok()?,
-            hbrBackground: CreateSolidBrush(COLORREF(0x001D1816)), // #16181D
+            hbrBackground: HBRUSH(std::ptr::null_mut()),
             ..Default::default()
         };
         let _ = RegisterClassW(&wc);
@@ -261,7 +261,6 @@ extern "system" fn eyedropper_wndproc(
                 if is_cancel_eyedropper_down() {
                     state.result_color = None;
                     state.done = true;
-                    PostQuitMessage(0);
                     return LRESULT(0);
                 }
 
@@ -275,7 +274,6 @@ extern "system" fn eyedropper_wndproc(
                 if is_left_mouse_down() {
                     state.result_color = Some(state.sampled_color);
                     state.done = true;
-                    PostQuitMessage(0);
                 }
                 LRESULT(0)
             }

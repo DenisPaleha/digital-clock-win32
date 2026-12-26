@@ -1,9 +1,12 @@
-use std::process::Command;
 use windows::{
+    core::w,
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::SystemInformation::GetTickCount,
+        System::{
+            Registry::*,
+            SystemInformation::GetTickCount,
+        },
         UI::{
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, GetLastInputInfo, RegisterHotKey,
@@ -17,9 +20,8 @@ use windows::{
 
 const VK_Q: u32 = 0x51;
 pub const HOTKEY_EXIT_ID: i32 = 1001;
-
-const RUN_REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const APP_REG_NAME: &str = "DigitalClockWidget";
+const RUN_SUBKEY: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const APP_REG_NAME: windows::core::PCWSTR = w!("DigitalClockWidget");
 
 pub fn get_idle_time_ms() -> u64 {
     unsafe {
@@ -173,32 +175,34 @@ pub fn unregister_exit_hotkey(hwnd: HWND) {
     }
 }
 
-/// Включает или отключает автозапуск приложения в ветке текущего пользователя Windows.
+/// Включает или отключает автозапуск приложения напрямую через Win32 Registry API.
 pub fn set_auto_start_enabled(enabled: bool) -> bool {
-    if enabled {
-        let Ok(exe_path) = std::env::current_exe() else {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let status = RegOpenKeyExW(HKEY_CURRENT_USER, RUN_SUBKEY, 0, KEY_SET_VALUE, &mut hkey);
+        if status.is_err() {
             return false;
+        }
+
+        let ok = if enabled {
+            match std::env::current_exe() {
+                Ok(exe_path) => {
+                    let cmd = format!("\"{}\"", exe_path.to_string_lossy());
+                    let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+                    let bytes = std::slice::from_raw_parts(
+                        wide.as_ptr() as *const u8,
+                        wide.len() * size_of::<u16>(),
+                    );
+                    RegSetValueExW(hkey, APP_REG_NAME, 0, REG_SZ, Some(bytes)).is_ok()
+                }
+                Err(_) => false,
+            }
+        } else {
+            let del_status = RegDeleteValueW(hkey, APP_REG_NAME);
+            del_status.is_ok() || del_status == ERROR_FILE_NOT_FOUND
         };
-        let cmd = format!("\"{}\"", exe_path.to_string_lossy());
-        Command::new("reg")
-            .args([
-                "add",
-                RUN_REG_KEY,
-                "/v",
-                APP_REG_NAME,
-                "/t",
-                "REG_SZ",
-                "/d",
-                &cmd,
-                "/f",
-            ])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else {
-        let _ = Command::new("reg")
-            .args(["delete", RUN_REG_KEY, "/v", APP_REG_NAME, "/f"])
-            .status();
-        true
+
+        let _ = RegCloseKey(hkey);
+        ok
     }
 }

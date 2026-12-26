@@ -6,16 +6,21 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::*,
+            Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::*,
         },
     },
 };
 
-use crate::model::clock_settings::ClockSettings;
+use crate::model::clock_settings::{
+    delay_min_to_index, index_to_delay_min, ClockSettings, DELAY_STEPS_MIN,
+};
+
 use crate::ui::color_picker_section::{
     color_to_hsv, draw_hue_bar, draw_sv_square, format_hex_color, hex_to_colorref, hsv_to_color,
     run_screen_eyedropper, COLOR_PRESETS,
 };
+
 use crate::win32::windows_idle_detector::set_auto_start_enabled;
 
 // ID элементов управления
@@ -238,6 +243,20 @@ unsafe fn set_label_text(parent: HWND, id: i32, text: &str) {
     }
 }
 
+unsafe fn set_ctrl_enabled(parent: HWND, id: i32, enabled: bool) {
+    if let Ok(ctrl) = GetDlgItem(parent, id) {
+        let _ = EnableWindow(ctrl, enabled);
+    }
+}
+
+fn format_delay_label(prefix: &str, min: i32) -> String {
+    if min <= 0 {
+        format!("{}: OFF", prefix)
+    } else {
+        format!("{}: {} min", prefix, min)
+    }
+}
+
 unsafe fn notify_owner(state: &mut SettingsWinState, msg: u32) {
     // Подтягиваем актуальные pos_x / pos_y с диска, чтобы не затереть только что перетянутую позицию
     let latest = ClockSettings::load();
@@ -336,29 +355,33 @@ extern "system" fn settings_wndproc(
                     20, 290, 376, 20, ID_LBL_HEX, f,
                 );
 
+                let max_step_idx = (DELAY_STEPS_MIN.len() - 1) as i32;
+
                 // 3. Показ поверх окон
                 create_ctrl(
                     hwnd,
                     w!("STATIC"),
-                    &format!("3. Reveal Over Active Windows: {} min", s.clock_reveal_delay_min),
+                    &format_delay_label("3. Reveal Over Active Windows", s.clock_reveal_delay_min),
                     WINDOW_STYLE(0),
                     20, 322, 260, 20, ID_LBL_REVEAL, f,
                 );
-                create_ctrl(hwnd, w!("BUTTON"), "Test Reveal (3s)", WINDOW_STYLE(BS_PUSHBUTTON as u32), 286, 318, 110, 24, ID_BTN_TEST_REVEAL, f);
+                let btn_test_r = create_ctrl(hwnd, w!("BUTTON"), "Test Reveal (3s)", WINDOW_STYLE(BS_PUSHBUTTON as u32), 286, 318, 110, 24, ID_BTN_TEST_REVEAL, f);
+                let _ = EnableWindow(btn_test_r, s.clock_reveal_delay_min > 0);
                 let tb_r = create_ctrl(hwnd, TRACKBAR_CLASSW, "", WINDOW_STYLE(TBS_HORZ), 16, 344, 384, 28, ID_SLIDER_REVEAL, f);
-                init_trackbar(tb_r, 1, 30, s.clock_reveal_delay_min);
+                init_trackbar(tb_r, 0, max_step_idx, delay_min_to_index(s.clock_reveal_delay_min));
 
                 // 4. Затемнение экрана
                 create_ctrl(
                     hwnd,
                     w!("STATIC"),
-                    &format!("4. Dim Screen After Reveal: {} min", s.screen_dim_delay_min),
+                    &format_delay_label("4. Dim Screen After Reveal", s.screen_dim_delay_min),
                     WINDOW_STYLE(0),
                     20, 382, 260, 20, ID_LBL_DIM, f,
                 );
-                create_ctrl(hwnd, w!("BUTTON"), "Test Dim (3s)", WINDOW_STYLE(BS_PUSHBUTTON as u32), 286, 378, 110, 24, ID_BTN_TEST_DIM, f);
+                let btn_test_d = create_ctrl(hwnd, w!("BUTTON"), "Test Dim (3s)", WINDOW_STYLE(BS_PUSHBUTTON as u32), 286, 378, 110, 24, ID_BTN_TEST_DIM, f);
+                let _ = EnableWindow(btn_test_d, s.screen_dim_delay_min > 0);
                 let tb_d = create_ctrl(hwnd, TRACKBAR_CLASSW, "", WINDOW_STYLE(TBS_HORZ), 16, 404, 384, 28, ID_SLIDER_DIM, f);
-                init_trackbar(tb_d, 1, 60, s.screen_dim_delay_min);
+                init_trackbar(tb_d, 0, max_step_idx, delay_min_to_index(s.screen_dim_delay_min));
 
                 create_ctrl(
                     hwnd,
@@ -411,12 +434,16 @@ extern "system" fn settings_wndproc(
                         set_label_text(hwnd, ID_LBL_HEIGHT, &format!("1. Clock Size (Height): {} dp", pos));
                     }
                     ID_SLIDER_REVEAL => {
-                        state.settings.clock_reveal_delay_min = pos;
-                        set_label_text(hwnd, ID_LBL_REVEAL, &format!("3. Reveal Over Active Windows: {} min", pos));
+                        let val = index_to_delay_min(pos);
+                        state.settings.clock_reveal_delay_min = val;
+                        set_label_text(hwnd, ID_LBL_REVEAL, &format_delay_label("3. Reveal Over Active Windows", val));
+                        set_ctrl_enabled(hwnd, ID_BTN_TEST_REVEAL, val > 0);
                     }
                     ID_SLIDER_DIM => {
-                        state.settings.screen_dim_delay_min = pos;
-                        set_label_text(hwnd, ID_LBL_DIM, &format!("4. Dim Screen After Reveal: {} min", pos));
+                        let val = index_to_delay_min(pos);
+                        state.settings.screen_dim_delay_min = val;
+                        set_label_text(hwnd, ID_LBL_DIM, &format_delay_label("4. Dim Screen After Reveal", val));
+                        set_ctrl_enabled(hwnd, ID_BTN_TEST_DIM, val > 0);
                     }
                     ID_SLIDER_FADE => {
                         state.settings.fade_duration_sec = pos;

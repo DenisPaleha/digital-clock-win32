@@ -325,15 +325,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 let state = &mut *ptr;
 
+                let reveal_enabled = state.settings.clock_reveal_delay_min > 0;
+                let dim_enabled = state.settings.screen_dim_delay_min > 0;
+
                 let reveal_threshold_ms = match state.test_mode {
                     1 => 3_000u64,
                     2 => 1_000u64,
-                    _ => state.settings.clock_reveal_delay_min as u64 * 60_000,
+                    _ if reveal_enabled => state.settings.clock_reveal_delay_min as u64 * 60_000,
+                    _ => u64::MAX,
                 };
+
                 let dim_threshold_ms = match state.test_mode {
                     2 => 3_000u64,
-                    _ => reveal_threshold_ms + state.settings.screen_dim_delay_min as u64 * 60_000,
+                    _ if dim_enabled => {
+                        let base_ms = if reveal_enabled { reveal_threshold_ms } else { 0 };
+                        base_ms + state.settings.screen_dim_delay_min as u64 * 60_000
+                    }
+                    _ => u64::MAX,
                 };
+
                 let fade_duration_ms = state.settings.fade_duration_sec as u64 * 1_000;
 
                 let idle_ms = get_idle_time_ms();
@@ -352,8 +362,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let blocked_by_fullscreen = state.test_mode == 0
                     && !state.is_screen_dimming
                     && is_fullscreen_busy(hwnd, state.dim_hwnd);
-                
-                if !blocked_by_fullscreen && idle_ms >= reveal_threshold_ms {
+
+                let want_reveal = idle_ms >= reveal_threshold_ms;
+                let want_dim = idle_ms >= dim_threshold_ms;
+
+                if !blocked_by_fullscreen && (want_reveal || want_dim) {
                     if !state.is_clock_revealed {
                         let mut rc = RECT::default();
                         let _ = GetWindowRect(hwnd, &mut rc);
@@ -364,11 +377,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     state.clock_alpha = if !state.should_fade_in_reveal || fade_duration_ms == 0 {
                         1.0
                     } else {
-                        let elapsed = idle_ms - reveal_threshold_ms;
+                        let start_ms = if want_reveal { reveal_threshold_ms } else { dim_threshold_ms };
+                        let elapsed = idle_ms - start_ms;
                         (elapsed as f32 / fade_duration_ms as f32).clamp(0.0, 1.0)
                     };
 
-                    if idle_ms >= dim_threshold_ms {
+                    if want_dim {
                         state.is_screen_dimming = true;
                         let elapsed_dim = idle_ms - dim_threshold_ms;
                         state.dim_alpha = if fade_duration_ms == 0 {

@@ -33,6 +33,35 @@ impl Default for ClockSettings {
     }
 }
 
+/// Дискретные значения задержек (в минутах). 0 означает OFF.
+pub const DELAY_STEPS_MIN: [i32; 12] = [1, 3, 5, 10, 15, 20, 25, 30, 40, 50, 60, 0];
+
+/// Находит индекс в DELAY_STEPS_MIN, ближайший к заданному числу минут (0 -> индекс OFF).
+pub fn delay_min_to_index(min: i32) -> i32 {
+    if min <= 0 {
+        return (DELAY_STEPS_MIN.len() - 1) as i32; // OFF
+    }
+    let mut best_idx = 0usize;
+    let mut best_diff = i32::MAX;
+    for (i, &val) in DELAY_STEPS_MIN.iter().enumerate() {
+        if val == 0 {
+            continue;
+        }
+        let diff = (val - min).abs();
+        if diff < best_diff {
+            best_diff = diff;
+            best_idx = i;
+        }
+    }
+    best_idx as i32
+}
+
+/// Возвращает минуты по индексу ползунка (0..=11). 0 означает OFF.
+pub fn index_to_delay_min(idx: i32) -> i32 {
+    let clamped = idx.clamp(0, (DELAY_STEPS_MIN.len() - 1) as i32) as usize;
+    DELAY_STEPS_MIN[clamped]
+}
+
 impl ClockSettings {
     /// Возвращает RGB-компоненты цвета (r, g, b)
     pub fn rgb(&self) -> (u8, u8, u8) {
@@ -87,10 +116,10 @@ impl ClockSettings {
             settings.clock_height_dp = v;
         }
         if let Some(v) = props.get("clockRevealDelayMin").and_then(|s| s.parse::<i32>().ok()) {
-            settings.clock_reveal_delay_min = v;
+            settings.clock_reveal_delay_min = index_to_delay_min(delay_min_to_index(v));
         }
         if let Some(v) = props.get("screenDimDelayMin").and_then(|s| s.parse::<i32>().ok()) {
-            settings.screen_dim_delay_min = v;
+            settings.screen_dim_delay_min = index_to_delay_min(delay_min_to_index(v));
         }
         if let Some(v) = props.get("fadeDurationSec").and_then(|s| s.parse::<i32>().ok()) {
             settings.fade_duration_sec = v;

@@ -161,10 +161,13 @@ pub fn open_settings_window(owner_hwnd: HWND, current_settings: ClockSettings) {
         let x = (screen_w - win_w) / 2;
         let y = (screen_h - win_h) / 2;
 
+        let title = format!("Digital Clock v{}", env!("CARGO_PKG_VERSION"));
+        let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST,
             class_name,
-            w!("Digital Clock Settings"),
+            PCWSTR(title_wide.as_ptr()),
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
             x,
             y,
@@ -193,6 +196,7 @@ pub fn open_settings_window(owner_hwnd: HWND, current_settings: ClockSettings) {
         }
     }
 }
+
 
 unsafe fn create_ctrl(
     parent: HWND,
@@ -301,7 +305,7 @@ extern "system" fn settings_wndproc(
             WM_NCCREATE => {
                 let cs = &*(lparam.0 as *const CREATESTRUCTW);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
-                LRESULT(1)
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_CREATE => {
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SettingsWinState;
@@ -312,8 +316,9 @@ extern "system" fn settings_wndproc(
                 let f = state.h_font;
                 let s = &state.settings;
 
+
                 // Заголовок и кнопка Quit App
-                create_ctrl(hwnd, w!("STATIC"), "Widget Settings", WINDOW_STYLE(0), 20, 14, 200, 22, 0, f);
+                create_ctrl(hwnd, w!("STATIC"), "Settings", WINDOW_STYLE(0), 20, 14, 200, 22, 0, f);
                 create_ctrl(hwnd, w!("BUTTON"), "Quit App", WINDOW_STYLE(BS_PUSHBUTTON as u32), 316, 10, 80, 26, ID_BTN_QUIT_APP, f);
 
                 // 1. Размер часов

@@ -71,6 +71,8 @@ struct SettingsWinState {
     dragging_sv: bool,
     dragging_hue: bool,
     h_font: HFONT,
+    big_icon: HICON,
+    small_icon: HICON,
 }
 
 static mut SETTINGS_HWND: HWND = HWND(std::ptr::null_mut());
@@ -152,6 +154,8 @@ pub fn open_settings_window(owner_hwnd: HWND, current_settings: ClockSettings) {
             dragging_sv: false,
             dragging_hue: false,
             h_font,
+            big_icon,
+            small_icon,
         });
 
         let win_w = 440;
@@ -590,6 +594,12 @@ extern "system" fn settings_wndproc(
                     let state = Box::from_raw(ptr);
                     if !state.h_font.0.is_null() {
                         let _ = DeleteObject(state.h_font);
+                    }
+                    if !state.small_icon.0.is_null() && state.small_icon != state.big_icon {
+                        let _ = DestroyIcon(state.small_icon);
+                    }
+                    if !state.big_icon.0.is_null() {
+                        let _ = DestroyIcon(state.big_icon);
                     }
                 }
                 LRESULT(0)

@@ -16,6 +16,10 @@ use windows::{
             Threading::CreateMutexW,
         },
         UI::{
+            HiDpi::{
+                GetDpiForWindow, SetProcessDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            },
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             Shell::*,
             WindowsAndMessaging::*,
@@ -121,10 +125,26 @@ unsafe fn is_fullscreen_busy(clock_hwnd: HWND, dim_hwnd: HWND) -> bool {
     false
 }
 
+/// Возвращает прямоугольник всего виртуального рабочего стола (все подключённые мониторы)
+unsafe fn get_virtual_screen_rect() -> (i32, i32, i32, i32) {
+    let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    (x, y, w, h)
+}
+
+/// Переводит высоту из dp в физические пиксели с учётом DPI текущего монитора окна
+unsafe fn get_scaled_height_px(hwnd: HWND, height_dp: f32) -> i32 {
+    let dpi = GetDpiForWindow(hwnd);
+    let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+    (height_dp * scale).round() as i32
+}
+
 unsafe fn redraw_clock(hwnd: HWND, state: &AppState) {
     let st = GetLocalTime();
     let colon_visible = st.wMilliseconds < 500;
-    let h = state.settings.clock_height_dp.round() as i32;
+    let h = get_scaled_height_px(hwnd, state.settings.clock_height_dp);
     let w = calc_clock_width(h);
     render_clock_layered(
         hwnd,
@@ -147,11 +167,11 @@ fn main() -> Result<()> {
             return Ok(());
         }
 
-        let _ = SetProcessDPIAware();
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
         let settings = ClockSettings::load();
 
-        // 1. Окно затемнения экрана
+        // 1. Окно затемнения экрана (на весь виртуальный рабочий стол)
         let dim_class = w!("DigitalClockDimmerClass");
         let wc_dim = WNDCLASSW {
             lpfnWndProc: Some(dim_wndproc),
@@ -162,17 +182,16 @@ fn main() -> Result<()> {
         };
         RegisterClassW(&wc_dim);
 
-        let screen_w = GetSystemMetrics(SM_CXSCREEN);
-        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        let (vx, vy, vw, vh) = get_virtual_screen_rect();
         let dim_hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
             dim_class,
             w!("Digital Clock Dimmer"),
             WS_POPUP,
-            0,
-            0,
-            screen_w,
-            screen_h,
+            vx,
+            vy,
+            vw,
+            vh,
             None,
             None,
             instance,
@@ -251,11 +270,13 @@ fn main() -> Result<()> {
         nid.szTip[..len].copy_from_slice(&tip[..len]);
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
-        // Сохраняем nid в AppState и делаем первичную отрисовку
+        // Сохраняем nid в AppState, проверяем попадание в экран и делаем первичную отрисовку
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
         if !ptr.is_null() {
             let state = &mut *ptr;
             state.nid = nid;
+            ensure_clock_on_screen(hwnd, state);
+            apply_window_size_and_pos(hwnd, state);
             redraw_clock(hwnd, state);
         }
 
@@ -282,7 +303,7 @@ extern "system" fn dim_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 }
 
 unsafe fn apply_window_size_and_pos(hwnd: HWND, state: &AppState) {
-    let h = state.settings.clock_height_dp.round() as i32;
+    let h = get_scaled_height_px(hwnd, state.settings.clock_height_dp);
     let w = calc_clock_width(h);
     let target_x = state.settings.pos_x + state.pixel_shift_x;
     let target_y = state.settings.pos_y + state.pixel_shift_y;
@@ -295,6 +316,25 @@ unsafe fn apply_window_size_and_pos(hwnd: HWND, state: &AppState) {
         h,
         SWP_NOZORDER | SWP_NOACTIVATE,
     );
+}
+
+/// Если часы оказались за пределами всех подключённых мониторов, возвращает их на основной экран
+unsafe fn ensure_clock_on_screen(hwnd: HWND, state: &mut AppState) {
+    let h = get_scaled_height_px(hwnd, state.settings.clock_height_dp);
+    let w = calc_clock_width(h);
+    let rc = RECT {
+        left: state.settings.pos_x,
+        top: state.settings.pos_y,
+        right: state.settings.pos_x + w,
+        bottom: state.settings.pos_y + h,
+    };
+    let mon = MonitorFromRect(&rc, MONITOR_DEFAULTTONULL);
+    if mon.0.is_null() {
+        state.settings.pos_x = 120;
+        state.settings.pos_y = 120;
+        state.settings.save();
+        apply_window_size_and_pos(hwnd, state);
+    }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -314,6 +354,23 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let cs = &*(lparam.0 as *const CREATESTRUCTW);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
                 LRESULT(1)
+            }
+            WM_DPICHANGED => {
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+                if !ptr.is_null() {
+                    let state = &*ptr;
+                    apply_window_size_and_pos(hwnd, state);
+                    redraw_clock(hwnd, state);
+                }
+                LRESULT(0)
+            }
+            WM_DISPLAYCHANGE => {
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+                if !ptr.is_null() {
+                    let state = &mut *ptr;
+                    ensure_clock_on_screen(hwnd, state);
+                }
+                LRESULT(0)
             }
             WM_TIMER => {
                 if wparam.0 != TIMER_MAIN {
@@ -419,18 +476,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
 
                 if state.is_screen_dimming {
-                    let screen_w = GetSystemMetrics(SM_CXSCREEN);
-                    let screen_h = GetSystemMetrics(SM_CYSCREEN);
+                    let (vx, vy, vw, vh) = get_virtual_screen_rect();
                     // 1. Сначала поднимаем часы на самый верх (над панелью задач)
                     set_window_on_top(hwnd, true);
-                    // 2. Ставим оверлей затемнения на весь экран СТРОГО ПОД часами (insert_after = hwnd)
+                    // 2. Ставим оверлей затемнения на все мониторы СТРОГО ПОД часами (insert_after = hwnd)
                     let _ = SetWindowPos(
                         state.dim_hwnd,
                         hwnd,
-                        0,
-                        0,
-                        screen_w,
-                        screen_h,
+                        vx,
+                        vy,
+                        vw,
+                        vh,
                         SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                     set_window_opacity(state.dim_hwnd, state.dim_alpha, true);
